@@ -17,6 +17,7 @@ dist/
 __pycache__/
 *.pyc
 .venv/
+.venv-ci/
 venv/
 
 # --- IDE ---
@@ -31,3 +32,7 @@ Thumbs.db
 # --- Logs and archives ---
 *.log
 *.zip
+
+# Locally generated model-operation artifacts (persistent in Docker volumes in Compose)
+ai/ai-prediction-service/data/admin-builds/
+ai/ai-prediction-service/candidates/

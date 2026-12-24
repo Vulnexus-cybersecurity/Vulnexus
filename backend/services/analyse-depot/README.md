@@ -1,118 +1,64 @@
-# Vulnexus
+# Analyse de dépôt
 
-Plateforme qui analyse les dépendances d'un projet Java ou JavaScript et indique quelles vulnérabilités corriger en premier.
+Service Spring Boot qui extrait les dépendances d'un manifeste, orchestre le scan et stocke scans, dépendances et résultats dans PostgreSQL.
 
-## 1. Vision produit
+## Structure
 
-**Problème.** Une application dépend de dizaines de bibliothèques tierces. Un scanner classique liste des CVE sans priorité, et ne montre ni les dépendances transitives vulnérables ni les bibliothèques abandonnées.
-
-**Solution.** Le développeur téléverse un `pom.xml`, un `package-lock.json` ou un SBOM CycloneDX. La plateforme :
-
-- extrait les dépendances directes et transitives ;
-- détecte les vulnérabilités connues (OSV) ;
-- prédit le risque de maintenance de chaque bibliothèque (classifieur ML : faible, moyen, élevé) ;
-- calcule un score de risque de 0 à 100 par vulnérabilité ;
-- produit un rapport avec l'ordre de correction et la version à viser.
-
-**Utilisateurs.** Développeurs Java / JavaScript, responsables techniques et DevSecOps.
-
-**Périmètre du MVP.** Entrées Maven, npm et CycloneDX ; un seul flux d'analyse, de bout en bout. Pas de plateforme SCA complète.
-
-## 2. Architecture initiale
-
-| Bloc | Technologie | Rôle |
-|---|---|---|
-| Front | Angular | Téléversement, tableau de bord, rapport, graphe de dépendances |
-| Back principal | Spring Boot (Java) | Passerelle, analyse du dépôt (orchestration), graphe, intégration OSV, remédiation |
-| Service IA | Python, FastAPI | Classifieur de risque de maintenance, score contextuel, explications NLP |
-| Base de données | PostgreSQL 16 + pgvector | Projets, scans, dépendances, rapports et embeddings des avis |
-| Déploiement | Docker Compose (développement), Kubernetes avec Minikube (cible) | |
-
-Les services communiquent par appels REST synchrones, orchestrés par le service d'analyse du dépôt. Le scan s'exécute en tâche d'arrière-plan et le front interroge son état.
-
-**Rôle de la base vectorielle.** Les descriptions des avis sont transformées en embeddings, stockés dans pgvector. Elles servent à retrouver des avis proches pour ancrer les explications en langage clair, et à la recherche sémantique. C'est un support de la partie NLP ; le composant ML principal est le classifieur de risque de maintenance. Choix argumenté : [docs/choix_base_vectorielle.md](docs/choix_base_vectorielle.md).
-
-## 3. Matrice des responsabilités
-
-R = responsable, C = contribue.
-
-| Domaine | Lead Front | Lead Back | Lead IA | Lead DevOps |
-|---|---|---|---|---|
-| Interface Angular, tableau de bord | R | C | | |
-| Services Spring Boot, passerelle | C | R | | |
-| Intégration OSV, deps.dev, extraction des dépendances | | R | C | |
-| Jeu de données et classifieur de risque de maintenance | | | R | |
-| Service FastAPI, embeddings, base vectorielle | | C | R | C |
-| Docker, intégration continue, Kubernetes (Minikube) | | C | | R |
-| Tests d'intégration | C | C | C | R |
-| Rapport et présentation | C | C | C | C |
-
-| Rôle | Responsable |
-|---|---|
-| Lead Front | Wissal Mzoughi |
-| Lead Back | Imen Elhaj |
-| Lead IA | Mohammed Aziz Jallali |
-| Lead DevOps | Ahmed Ben Said |
-
-## 4. Démarrage rapide (base vectorielle locale)
-
-Prérequis : Docker et Docker Compose.
-
-**Linux / macOS**
-
-```bash
-cp .env.example .env
-docker compose up -d          # PostgreSQL 16 + pgvector, schéma créé automatiquement
-./scripts/smoke_test.sh       # vérifie l'extension, la distance cosinus et la table
+```text
+src/main/java/tn/vulnexus/analyse_depot/
+├── controller/
+├── dto/
+├── entity/
+├── exception/
+├── mapper/
+├── repository/
+└── service/
+src/main/resources/application.yml
 ```
 
-**Windows (PowerShell)**
+La configuration PostgreSQL, Eureka et l'URL du service IA sont définies dans `application.yml` et peuvent être remplacées par des variables d'environnement. Le service annonce `analyse-depot` à Eureka et utilise un `RestClient` avec Spring Cloud LoadBalancer pour découvrir `risk-prediction`. Aucun `application.properties` n'est utilisé.
+
+## Démarrer
+
+Depuis la racine du dépôt sous PowerShell :
 
 ```powershell
 Copy-Item .env.example .env
-docker compose up -d
-bash scripts/smoke_test.sh    # nécessite Git Bash ou WSL
+docker compose --profile scan up --build
 ```
 
-Le fichier `.env` n'est jamais versionné : chaque développeur le crée à partir de `.env.example`.
+L'API Gateway est disponible sur `http://localhost:8085` (port 8080 à l'intérieur de Docker); le tableau Eureka est sur `http://localhost:8762` (port 8761 à l'intérieur de Docker). L'analyse directe est sur `http://localhost:8080` et l'API IA directe sur `http://localhost:8000`.
 
-Vérifier l'état : `docker compose ps` (le service `db` doit être `healthy`).
-Arrêt : `docker compose down` (ajouter `-v` pour supprimer aussi les données).
+## API de scan
 
-> Les scripts de `db/init/` ne s'exécutent qu'à la création du volume. Après les avoir modifiés, il faut repartir de zéro avec `docker compose down -v`.
+Le Gateway envoie `POST /api/v1/scans` vers l'analyseur. L'API accepte soit un upload `multipart/form-data` (champ fichier `file`, optionnellement `projectName` et `scope`), soit un objet JSON contenant le nom et le contenu :
 
-## 5. Structure du dépôt
-
-```
-data/raw/
-  advisories/{maven,npm}/   307 avis de sécurité au format OSV
-  samples/                  pom.xml, package.json, package-lock.json, sbom.cdx.json
-  README.md                 sources, sélection, limites
-db/init/001_init.sql        extension pgvector, table advisories, index
-docs/choix_base_vectorielle.md
-scripts/fetch_advisories.py reconstruit le corpus
-scripts/smoke_test.sh       test de la base locale
-docker-compose.yml
-
-# à venir
-services/                   analyse-depot, graphe-dependances, veille-vulnerabilites,
-                            remediation (Spring Boot), risque-ia (FastAPI)
-gateway/                    passerelle API
-frontend/                   application Angular
-k8s/                        manifestes Kubernetes (Minikube)
-jenkins/                    pipeline CI/CD
+```powershell
+# Postman: Body > form-data; "file" doit être de type File.
+# En PowerShell, l'API multipart peut aussi être appelée avec curl.exe:
+curl.exe -X POST http://localhost:8085/api/v1/scans -F "file=@.\data\raw\samples\package-lock.json" -F "projectName=sample" -F "scope=production"
 ```
 
-## 6. Conventions de contribution
+En accès direct JSON, `POST http://localhost:8080/v1/scans` prend :
 
-- Personne ne pousse directement sur `main` : tout passe par une pull request relue par au moins un coéquipier.
-- Branches : `feature/<sujet>`, `fix/<sujet>`, `devops/<sujet>`.
-- Messages de commit : `feat:`, `fix:`, `docs:`, `chore:` suivis d'une courte description.
-- Aucun secret dans le dépôt : mots de passe et jetons vont dans `.env` (local) ou dans les Secrets Kubernetes.
-- Pas d'archives (`.zip`) ni de gros fichiers binaires dans le dépôt.
+```json
+{
+  "filename": "package-lock.json",
+  "content": "<contenu du fichier>",
+  "projectName": "mon-projet",
+  "scope": "production"
+}
+```
 
-## 7. DevOps (en cours)
+La réponse `202 Accepted` contient `scanId`, `status` et `statusUrl`. Interroger `/api/v1/scans/{scanId}` via le Gateway ou `/v1/scans/{scanId}` directement pour lire l'état, les dépendances extraites, les vulnérabilités classées par score et les avertissements.
 
-Chaîne cible : GitHub → Jenkins (build, tests, image Docker, scan Trivy, push) → déploiement sur Kubernetes (Minikube), avec supervision Prometheus et Grafana.
+Le Gateway expose aussi les routes du modèle sous `/api/ai/**`, par exemple `GET http://localhost:8085/api/ai/v1/model-info`. Eureka découvre l'analyseur Spring Boot et l'API de prédiction Python; cette dernière s'enregistre et renouvelle son bail auprès d'Eureka au démarrage. Son tableau de bord local est exposé sur `http://localhost:8762` (port 8761 à l'intérieur de Docker).
 
-La documentation d'exploitation (lancer la pile, redémarrer, lire les journaux) sera dans `docs/devops.md`.
+Entrées acceptées :
+
+- `pom.xml`: dépendances Maven déclarées directement lorsqu'elles ont une version explicite ou résolue depuis les propriétés locales. Les versions héritées d'un parent ou d'un BOM ne sont pas résolues par le scanner; dans ce cas, générez un SBOM CycloneDX (`mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom`) et téléversez `target/bom.json`.
+- `package-lock.json`: dépendances npm directes et transitives, lockfiles v1 à v3.
+- `package.json`: dépendances déclarées directement uniquement.
+- CycloneDX JSON: composants Maven/npm et relations direct/transitif lorsque le SBOM contient les références au composant racine.
+
+L'orchestrateur appelle `veille-vulnerabilites` pour interroger OSV sur chaque version exacte. Le service IA fournit les métadonnées deps.dev, les prédictions de maintenance et les scores de risque contextuels. Les prédictions de maintenance ne sont demandées que pour npm, le modèle existant n'étant pas validé pour Maven. Pour ces prédictions, les dates de publication sont récupérées sur les registres npm/Maven. Les résultats sont persistés dans PostgreSQL et restent disponibles après le redémarrage du service.

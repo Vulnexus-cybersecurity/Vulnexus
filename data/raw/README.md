@@ -2,6 +2,12 @@
 
 Corpus de départ pour l'ingestion. Aucune donnée n'a été modifiée : les fichiers sont des copies telles quelles.
 
+## `ai_samples/` : échantillon vérifiable pour la séance
+
+Ce dossier contient 9 copies intégrales d'avis OSV réels repris de `advisories/` : quatre npm et cinq Maven, avec plusieurs niveaux de sévérité et Log4Shell. Les fichiers sont des extraits du corpus source, sans modification du contenu. Ils servent à examiner les champs OSV et à préparer des exemples d'ingestion/explication; ce petit échantillon n'est pas le jeu d'entraînement du modèle de maintenance.
+
+Source et licence : [GitHub Advisory Database](https://github.com/github/advisory-database), CC BY 4.0. Les noms de fichiers préfixés par l'écosystème évitent les collisions d'identifiants entre sous-dossiers.
+
 ## `advisories/` : avis de sécurité (JSON, format OSV)
 
 | | Maven | npm |
@@ -29,5 +35,8 @@ Champs utilisés par le projet : `id`, `summary`, `details`, `affected[].package
 | `package-lock.json` | Généré par `npm install --package-lock-only` à partir de `package.json` (53 paquets, directs et transitifs) |
 | `sbom.cdx.json` | Généré avec `@cyclonedx/cyclonedx-npm` : SBOM CycloneDX 1.5, 52 composants |
 | `pom.xml` | Écrit à la main : Spring Boot 2.5.0, jackson-databind 2.9.8, log4j-core 2.14.1 (anciennes versions volontairement) |
+| `test-vulnexus.pom` | POM minimal avec versions explicites, prêt à téléverser dans le scanner |
+
+Les exemples d'entrée du scanner sont fournis pour valider l'extraction. Les avis OSV séparés dans `ai_samples/` et `advisories/` sont les données brutes destinées au volet IA/RAG.
 
 Ces fichiers servent d'exemples de test pour l'extraction des dépendances. Ils ne sont pas à réutiliser dans un vrai projet.

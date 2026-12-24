@@ -23,8 +23,9 @@ Plateforme qui analyse les dépendances d'un projet Java ou JavaScript et indiqu
 | Bloc | Technologie | Rôle |
 |---|---|---|
 | Front | Angular | Téléversement, tableau de bord, rapport, graphe de dépendances |
-| Back principal | Spring Boot (Java) | Passerelle, analyse du dépôt (orchestration), graphe, intégration OSV, remédiation |
-| Service IA | Python, FastAPI | Classifieur de risque de maintenance, score contextuel, explications NLP |
+| Analyse du dépôt | Spring Boot (Java) | Extrait les dépendances, orchestre les vérifications et stocke les résultats |
+| Veille des vulnérabilités | Spring Boot (Java) | Interroge OSV pour les vulnérabilités des versions de dépendances |
+| Service IA | Python, FastAPI | Métadonnées deps.dev, risque de maintenance, score contextuel et explications NLP |
 | Base de données | PostgreSQL 16 + pgvector | Projets, scans, dépendances, rapports et embeddings des avis |
 | Déploiement | Docker Compose (développement), Kubernetes avec Minikube (cible) | |
 
@@ -79,6 +80,22 @@ Le fichier `.env` n'est jamais versionné : chaque développeur le crée à part
 Vérifier l'état : `docker compose ps` (le service `db` doit être `healthy`).
 Arrêt : `docker compose down` (ajouter `-v` pour supprimer aussi les données).
 
+Pour démarrer PostgreSQL, Eureka, l'API Gateway, l'analyse de dépôt et le service de prédiction IA : `docker compose --profile scan up --build`. L'API Gateway est disponible sur `http://localhost:8085` (port hôte; port interne Docker 8080), Eureka sur `http://localhost:8762` (port hôte; port interne Docker 8761), l'analyse directement sur `http://localhost:8080` et le service IA sur `http://localhost:8000`. Les routes publiques du Gateway sont décrites dans [backend/gateway/README.md](backend/gateway/README.md), et l'API de scan dans [backend/services/analyse-depot/README.md](backend/services/analyse-depot/README.md).
+
+### Administration des modèles IA
+
+La page **Admin → AI model operations** est réservée aux comptes disposant de `role:manage`. Elle lance les collecteurs npm/Maven avec une limite configurable, construit un dataset v2 versionné, entraîne un candidat isolé et affiche son évaluation ainsi que les journaux du traitement. Le candidat n'est pas activé automatiquement : le modèle utilisé par les scans reste en place tant qu'un processus distinct de revue et de promotion n'est pas effectué. Les collectes GitHub ont besoin de `GITHUB_TOKEN` dans `.env`; définissez également `TRAINING_API_KEY` avec une valeur aléatoire longue. La clé est injectée par le Gateway après vérification du rôle et n'est jamais envoyée par le navigateur. Les données brutes et les candidats persistent dans les volumes Docker `ai-data` et `ai-candidates`.
+
+Après avoir rempli ces deux variables, reconstruire les services :
+
+```powershell
+docker compose --profile scan up -d --build
+```
+
+Les routes administratives internes du service IA sont `/v2/admin/collect`, `/v2/admin/build-dataset`, `/v2/admin/train-candidate`, `/v2/admin/status`, `/v2/admin/datasets` et `/v2/admin/candidates`. Depuis le frontend, elles passent par `/api/ai/v2/admin/**` et sont limitées à `role:manage`.
+
+Si Maven Central interrompt un téléchargement pendant le build, les Dockerfiles conservent désormais le cache Maven partagé et réessaient jusqu'à trois fois. Sous PowerShell, réduire aussi le nombre de builds parallèles avec `$env:COMPOSE_PARALLEL_LIMIT = '1'`, lancer `docker compose --profile scan build`, puis `Remove-Item Env:COMPOSE_PARALLEL_LIMIT` et `docker compose --profile scan up -d`.
+
 > Les scripts de `db/init/` ne s'exécutent qu'à la création du volume. Après les avoir modifiés, il faut repartir de zéro avec `docker compose down -v`.
 
 ## 5. Structure du dépôt
@@ -87,20 +104,21 @@ Arrêt : `docker compose down` (ajouter `-v` pour supprimer aussi les données).
 data/raw/
   advisories/{maven,npm}/   307 avis de sécurité au format OSV
   samples/                  pom.xml, package.json, package-lock.json, sbom.cdx.json
+  ai_samples/               9 exemples d'avis bruts pour l'IA/RAG
   README.md                 sources, sélection, limites
-db/init/001_init.sql        extension pgvector, table advisories, index
+db/init/001_init.sql        schéma PostgreSQL + pgvector
+db/init/002_seed.sql        fausses lignes minimales de démonstration
+docs/architecture.md       architecture, composants et ERD
 docs/choix_base_vectorielle.md
+backend/services/           analyse-depot, graphe-dependances, veille-vulnerabilites
+ai/ai-prediction-service/   prédictions de maintenance et scores de risque
+backend/gateway/            passerelle API Spring Cloud Gateway
+eureka-server/              registre de services
+frontend/                   interface Angular (prévue)
+k8s/                        déploiement Minikube (cible)
 scripts/fetch_advisories.py reconstruit le corpus
 scripts/smoke_test.sh       test de la base locale
 docker-compose.yml
-
-# à venir
-services/                   analyse-depot, graphe-dependances, veille-vulnerabilites,
-                            remediation (Spring Boot), risque-ia (FastAPI)
-gateway/                    passerelle API
-frontend/                   application Angular
-k8s/                        manifestes Kubernetes (Minikube)
-jenkins/                    pipeline CI/CD
 ```
 
 ## 6. Conventions de contribution
