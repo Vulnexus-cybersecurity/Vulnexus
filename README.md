@@ -131,6 +131,8 @@ docker-compose.yml
 
 ## 7. DevOps (en cours)
 
+Le pipeline Jenkins, sa configuration et les commandes Minikube sont documentés dans [jenkins/README.md](jenkins/README.md).
+
 Chaîne cible : GitHub → Jenkins (build, tests, image Docker, scan Trivy, push) → déploiement sur Kubernetes (Minikube), avec supervision Prometheus et Grafana.
 
 La documentation d'exploitation (lancer la pile, redémarrer, lire les journaux) sera dans `docs/devops.md`.

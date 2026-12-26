@@ -4,7 +4,7 @@
 Refuses to run if the model/metadata hashes changed or the dataset's test period is not the pre-registered T.
 Never retrains, re-thresholds or re-calibrates.
 
-Usage: python3 training/evaluate_frozen.py --data-dir data/v2_future [--models-dir models/v2] [--out-dir reports/v2]
+Usage: python3 training/evaluate_frozen.py --data-dir data/v2_future [--ecosystem npm|maven]
 """
 import argparse, hashlib, json, sys
 from pathlib import Path
@@ -23,22 +23,32 @@ def sha(p: Path) -> str:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", type=Path, required=True)
-    ap.add_argument("--models-dir", type=Path, default=ROOT / "models" / "v2")
-    ap.add_argument("--out-dir", type=Path, default=ROOT / "reports" / "v2")
+    ap.add_argument("--ecosystem", choices=["npm", "maven"], default="npm")
+    ap.add_argument("--models-dir", type=Path)
+    ap.add_argument("--out-dir", type=Path)
     ap.add_argument("--expected-T", help="override the pre-registered T (tests only)")
     ap.add_argument("--bootstrap", type=int, default=1000)
     a = ap.parse_args()
+    suffix = "v2" if a.ecosystem == "npm" else "v2_maven"
+    a.models_dir = a.models_dir or ROOT / "models" / suffix
+    a.out_dir = a.out_dir or ROOT / "reports" / suffix
     fz = json.loads((a.models_dir / "FROZEN.json").read_text(encoding="utf-8"))
+    if fz.get("ecosystem", "npm") != a.ecosystem:
+        raise SystemExit(f"REFUSED: frozen model is for {fz.get('ecosystem', 'npm')}, not {a.ecosystem}.")
     tag = fz["model_tag"]
     for key, name in (("model", f"maintenance_{tag}.json"), ("metadata", f"metadata_{tag}.json")):
         if sha(a.models_dir / name) != fz["sha256"][key]:
             raise SystemExit(f"REFUSED: {name} changed since it was frozen.")
     info = json.loads((a.data_dir / "dataset_info_v2.json").read_text(encoding="utf-8"))
+    if info.get("ecosystem", "npm") != a.ecosystem:
+        raise SystemExit(f"REFUSED: dataset is for {info.get('ecosystem', 'npm')}, not {a.ecosystem}.")
     T = info["periods"]["test"]["T"]
     expected = a.expected_T or fz["first_clean_window"]["T"]
     if T != expected:
         raise SystemExit(f"REFUSED: dataset test period T={T}, pre-registered T={expected}.")
     meta = json.loads((a.models_dir / f"metadata_{tag}.json").read_text(encoding="utf-8"))
+    if meta.get("ecosystem", "npm") != a.ecosystem:
+        raise SystemExit(f"REFUSED: model metadata is for {meta.get('ecosystem', 'npm')}, not {a.ecosystem}.")
     df = pd.read_csv(a.data_dir / "dataset_test.csv", keep_default_na=False, na_values=[""])
     df["repository"] = df["repository"].fillna("").astype(str)
     y = df["y_release_stop"].to_numpy(int)
@@ -50,7 +60,7 @@ def main():
     pre = (df["prerelease_share_12m"] >= 0.9).to_numpy()
     cohorts = {"all": np.ones(len(df), bool), "active_at_T": act, "inactive_at_T": ~act,
                "active_prerelease_heavy": act & pre, "active_excl_prerelease_heavy": act & ~pre}
-    report = {"frozen_model": fz["model_version"], "T": T, "rows": int(len(df)), "decision_threshold": fz["decision_threshold"],
+    report = {"frozen_model": fz["model_version"], "ecosystem": a.ecosystem, "T": T, "rows": int(len(df)), "decision_threshold": fz["decision_threshold"],
               "frozen_at": fz["frozen_at"], "cohorts": {}}
     for name, m in cohorts.items():
         if m.sum() < 50 or len(set(y[m])) < 2:
